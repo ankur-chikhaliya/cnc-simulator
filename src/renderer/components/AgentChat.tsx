@@ -18,9 +18,9 @@ export interface AgentChatProps {
   visionCapable: boolean
   onSend: (text: string, image?: AgentChatImage) => void
   pendingApproval?: { oldText: string; newText: string }
-  onApprove?: () => void
-  onReject?: () => void
-  onAlwaysApprove?: () => void
+  onApprove: () => void
+  onReject: () => void
+  onAlwaysApprove: () => void
 }
 
 /**
@@ -94,7 +94,7 @@ export function AgentChat({
           <button className="btn" onClick={onReject}>
             Reject
           </button>
-          <button className="btn" onClick={onAlwaysApprove}>
+          <button className="btn" title="Always approve for this session" onClick={onAlwaysApprove}>
             Always
           </button>
         </div>
