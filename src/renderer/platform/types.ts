@@ -57,5 +57,9 @@ export interface Platform {
     /** Omit `apiKey` to keep the stored key. */
     saveSettings: (settings: SaveAgentSettingsRequest) => Promise<void>
     send: (request: SendAgentMessageRequest) => Promise<AgentChatReply>
+    /** Called when an `apply_edit` needs the user's approval. Returns an unsubscribe function. */
+    onApprovalRequest: (listener: (req: { id: string; oldText: string; newText: string }) => void) => () => void
+    /** Sends the user's approval decision back, correlated by its id. */
+    approvalReply: (id: string, approved: boolean) => Promise<void>
   }
 }

@@ -14,8 +14,8 @@ const ok = (json: unknown) => ({ ok: true, json: () => Promise.resolve(json) }) 
 const urls = (fetchImpl: ReturnType<typeof vi.fn>) => fetchImpl.mock.calls.map((c) => String(c[0]))
 const bodyOf = (fetchImpl: ReturnType<typeof vi.fn>, i = 0) => JSON.parse((fetchImpl.mock.calls[i]?.[1] as { body: string }).body) as Record<string, unknown>
 
-function chat(settings: AgentSettings, fetchImpl: ReturnType<typeof vi.fn>, call = vi.fn()) {
-  return createAgentChat({ call, loadSettings: () => Promise.resolve(settings), safeStorage: storage, fetchImpl: fetchImpl as unknown as typeof fetch })
+function chat(settings: AgentSettings, fetchImpl: ReturnType<typeof vi.fn>, call = vi.fn(), requestApproval = vi.fn().mockResolvedValue(true)) {
+  return createAgentChat({ call, loadSettings: () => Promise.resolve(settings), safeStorage: storage, requestApproval, fetchImpl: fetchImpl as unknown as typeof fetch })
 }
 
 describe('createAgentChat', () => {
@@ -66,14 +66,78 @@ describe('createAgentChat', () => {
 })
 
 describe('createAgentChat apply_edit', () => {
+  // A malformed apply_edit call (non-string "text") is rejected before it ever reaches the bridge
+  // or the approval gate — getProgram/requestApproval are never called, so the model is fed back an
+  // error and can retry, instead of a bad value flowing through to the renderer's diff card.
   it('feeds a malformed apply_edit back to the model without reaching the bridge', async () => {
     const call = vi.fn()
+    const requestApproval = vi.fn().mockResolvedValue(true)
     const fetchImpl = vi
       .fn()
       .mockResolvedValueOnce(ok({ content: [{ type: 'tool_use', id: 't1', name: 'apply_edit', input: { text: 5 } }], stop_reason: 'tool_use' }))
       .mockResolvedValueOnce(ok({ content: [{ type: 'text', text: 'sorry' }], stop_reason: 'end_turn' }))
-    const r = await chat(cloud, fetchImpl, call).handleSendMessage('fix it')
+    const r = await chat(cloud, fetchImpl, call, requestApproval).handleSendMessage('fix it')
     expect(call).not.toHaveBeenCalled()
+    expect(requestApproval).not.toHaveBeenCalled()
     expect(JSON.stringify(r.toolCalls[0]?.result)).toMatch(/"error"/)
+  })
+
+  it('also rejects apply_edit with no "text" at all, without reaching the bridge', async () => {
+    const call = vi.fn()
+    const requestApproval = vi.fn().mockResolvedValue(true)
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(ok({ content: [{ type: 'tool_use', id: 't1', name: 'apply_edit', input: {} }], stop_reason: 'tool_use' }))
+      .mockResolvedValueOnce(ok({ content: [{ type: 'text', text: 'sorry' }], stop_reason: 'end_turn' }))
+    const r = await chat(cloud, fetchImpl, call, requestApproval).handleSendMessage('fix it')
+    expect(call).not.toHaveBeenCalled()
+    expect(requestApproval).not.toHaveBeenCalled()
+    expect(JSON.stringify(r.toolCalls[0]?.result)).toMatch(/"error"/)
+  })
+})
+
+describe('apply_edit approval gate', () => {
+  it('asks for approval before applying, and applies when approved', async () => {
+    const requestApproval = vi.fn().mockResolvedValue(true)
+    const call = vi
+      .fn()
+      .mockResolvedValueOnce({ text: 'OLD', machineId: 'm', controlId: 'c' }) // get_program (old text for the diff)
+      .mockResolvedValueOnce({ text: 'OLD', machineId: 'm', controlId: 'c' }) // get_program re-check after approval
+      .mockResolvedValueOnce(undefined) // apply_edit
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(ok({ message: { role: 'assistant', content: '', tool_calls: [{ function: { name: 'apply_edit', arguments: { text: 'NEW' } } }] } }))
+      .mockResolvedValueOnce(ok({ message: { role: 'assistant', content: 'done' } }))
+    const r = await chat(local('llama3'), fetchImpl, call, requestApproval).handleSendMessage('fix it')
+    expect(requestApproval).toHaveBeenCalledWith('OLD', 'NEW')
+    expect(call).toHaveBeenCalledWith('apply_edit', { text: 'NEW' })
+    expect(r.reply).toBe('done')
+  })
+
+  it('re-checks the program after approval and refuses to apply if it changed while waiting', async () => {
+    const requestApproval = vi.fn().mockResolvedValue(true)
+    const call = vi
+      .fn()
+      .mockResolvedValueOnce({ text: 'OLD', machineId: 'm', controlId: 'c' }) // get_program before showing the diff
+      .mockResolvedValueOnce({ text: 'CHANGED', machineId: 'm', controlId: 'c' }) // get_program re-check: text moved on
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(ok({ message: { role: 'assistant', content: '', tool_calls: [{ function: { name: 'apply_edit', arguments: { text: 'NEW' } } }] } }))
+      .mockResolvedValueOnce(ok({ message: { role: 'assistant', content: 'sorry' } }))
+    await chat(local('llama3'), fetchImpl, call, requestApproval).handleSendMessage('fix it')
+    expect(call).not.toHaveBeenCalledWith('apply_edit', expect.anything())
+    expect(JSON.stringify(bodyOf(fetchImpl, 1))).toMatch(/changed while waiting/i)
+  })
+
+  it('never calls apply_edit when rejected, and tells the model clearly', async () => {
+    const requestApproval = vi.fn().mockResolvedValue(false)
+    const call = vi.fn().mockResolvedValueOnce({ text: 'OLD', machineId: 'm', controlId: 'c' })
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(ok({ message: { role: 'assistant', content: '', tool_calls: [{ function: { name: 'apply_edit', arguments: { text: 'NEW' } } }] } }))
+      .mockResolvedValueOnce(ok({ message: { role: 'assistant', content: 'sorry' } }))
+    await chat(local('llama3'), fetchImpl, call, requestApproval).handleSendMessage('fix it')
+    expect(call).not.toHaveBeenCalledWith('apply_edit', expect.anything())
+    expect(JSON.stringify(bodyOf(fetchImpl, 1))).toMatch(/rejected/i)
   })
 })

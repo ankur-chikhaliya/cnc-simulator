@@ -92,6 +92,14 @@ export interface AgentChatReply {
   toolCalls: Array<{ name: string; summary: string }>
 }
 
+/** Pushed from the main process to ask the user to approve an `apply_edit` before it runs. */
+export interface AgentApprovalRequest {
+  /** Correlation id, matched back up by the main-process approval gate (src/main/agent/approval.ts). */
+  id: string
+  oldText: string
+  newText: string
+}
+
 export interface CncApi {
   /** Shows the system dialog and returns the chosen program, or null if cancelled. */
   openFile: () => Promise<OpenedFile | null>
@@ -140,6 +148,10 @@ export interface CncApi {
   saveAgentSettings: (settings: SaveAgentSettingsRequest) => Promise<void>
   /** Runs one chat turn with the selected provider (no fallback to the other); rejects with its error. */
   sendAgentMessage: (request: SendAgentMessageRequest) => Promise<AgentChatReply>
+  /** Called when the main process wants the user to approve an `apply_edit`. Returns an unsubscribe function. */
+  onAgentApprovalRequest: (listener: (req: AgentApprovalRequest) => void) => () => void
+  /** Sends an approval decision back to the main process, correlated by its id. */
+  agentApprovalReply: (id: string, approved: boolean) => Promise<void>
   platform: string
 }
 
@@ -167,5 +179,7 @@ export const CHANNELS = {
   agentServerState: 'agent:server-state',
   getAgentSettings: 'agent:settings-get',
   saveAgentSettings: 'agent:settings-save',
-  sendAgentMessage: 'agent:send-message'
+  sendAgentMessage: 'agent:send-message',
+  agentApprovalRequest: 'agent:approval-request',
+  agentApprovalReply: 'agent:approval-reply'
 } as const

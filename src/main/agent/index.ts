@@ -15,6 +15,7 @@ export interface AgentChatDeps {
   call: AgentBridge['call']
   loadSettings: () => Promise<AgentSettings>
   safeStorage: SafeStorageLike
+  requestApproval: (oldText: string, newText: string) => Promise<boolean>
   fetchImpl?: typeof fetch
 }
 
@@ -29,7 +30,7 @@ const TOOL_HANDLERS: Record<AgentMethod, (deps: ToolDeps, input: unknown) => Pro
   rerun_simulation: (deps) => rerunSimulation(deps)
 }
 
-export function createAgentChat({ call, loadSettings, safeStorage, fetchImpl = fetch }: AgentChatDeps) {
+export function createAgentChat({ call, loadSettings, safeStorage, requestApproval, fetchImpl = fetch }: AgentChatDeps) {
   const toolDeps: ToolDeps = { call }
 
   // A bad tool call (unknown name, invalid input, no open document) goes back to the model as the
@@ -38,6 +39,26 @@ export function createAgentChat({ call, loadSettings, safeStorage, fetchImpl = f
     const handler = Object.hasOwn(TOOL_HANDLERS, name) ? TOOL_HANDLERS[name as AgentMethod] : undefined
     if (!handler) return { error: `unknown tool: ${name}` }
     try {
+      // apply_edit is gated on human approval before it ever reaches the handler (and therefore
+      // before tools.applyEdit's own zod validation): the diff shown to the user is built from the
+      // current program text, not from whatever the model claims it is.
+      if (name === 'apply_edit') {
+        // A malformed call (missing/non-string "text") must never reach getProgram/requestApproval:
+        // letting `undefined`/a number flow to the renderer as `newText` crashes the approval card's
+        // render (no error boundary exists) and orphans the turn forever (approval has no timeout).
+        const newText = (input as { text?: unknown } | null | undefined)?.text
+        if (typeof newText !== 'string') return { error: 'apply_edit needs a string "text"' }
+        const current = await getProgram(toolDeps)
+        const approved = await requestApproval(current.text, newText)
+        if (!approved) return { error: 'The user rejected this edit. Propose a different approach.' }
+        // The approval wait has no timeout, so the user may switch tabs or hand-edit the document
+        // while the card is up. Re-read the program and refuse rather than silently applying an
+        // approved diff against a program that's since moved on.
+        const now = await getProgram(toolDeps)
+        if (now.text !== current.text || now.machineId !== current.machineId || now.controlId !== current.controlId) {
+          return { error: 'The program changed while waiting for approval; re-read it and propose the edit again.' }
+        }
+      }
       return (await handler(toolDeps, input)) ?? null
     } catch (error) {
       return { error: error instanceof Error ? error.message : String(error) }
