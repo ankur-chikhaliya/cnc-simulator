@@ -43,10 +43,21 @@ export function createAgentChat({ call, loadSettings, safeStorage, requestApprov
       // before tools.applyEdit's own zod validation): the diff shown to the user is built from the
       // current program text, not from whatever the model claims it is.
       if (name === 'apply_edit') {
-        const { text: newText } = input as { text: string }
+        // A malformed call (missing/non-string "text") must never reach getProgram/requestApproval:
+        // letting `undefined`/a number flow to the renderer as `newText` crashes the approval card's
+        // render (no error boundary exists) and orphans the turn forever (approval has no timeout).
+        const newText = (input as { text?: unknown } | null | undefined)?.text
+        if (typeof newText !== 'string') return { error: 'apply_edit needs a string "text"' }
         const current = await getProgram(toolDeps)
         const approved = await requestApproval(current.text, newText)
         if (!approved) return { error: 'The user rejected this edit. Propose a different approach.' }
+        // The approval wait has no timeout, so the user may switch tabs or hand-edit the document
+        // while the card is up. Re-read the program and refuse rather than silently applying an
+        // approved diff against a program that's since moved on.
+        const now = await getProgram(toolDeps)
+        if (now.text !== current.text || now.machineId !== current.machineId || now.controlId !== current.controlId) {
+          return { error: 'The program changed while waiting for approval; re-read it and propose the edit again.' }
+        }
       }
       return (await handler(toolDeps, input)) ?? null
     } catch (error) {
