@@ -38,7 +38,9 @@ export function electronPlatform(api: CncApi): Platform {
       onStateChanged: (listener) => api.onAgentServerStateChanged(listener),
       getSettings: () => api.getAgentSettings(),
       saveSettings: (settings) => api.saveAgentSettings(settings),
-      send: (request) => api.sendAgentMessage(request)
+      send: (request) => api.sendAgentMessage(request),
+      onApprovalRequest: (listener) => api.onAgentApprovalRequest(listener),
+      approvalReply: (id, approved) => api.agentApprovalReply(id, approved)
     }
   }
 }

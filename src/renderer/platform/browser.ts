@@ -114,7 +114,9 @@ export function browserPlatform({ store, download, pickFile, now = Date.now }: B
       onStateChanged: () => () => undefined,
       getSettings: () => Promise.reject(new Error(NO_AGENT)),
       saveSettings: () => Promise.reject(new Error(NO_AGENT)),
-      send: () => Promise.reject(new Error(NO_AGENT))
+      send: () => Promise.reject(new Error(NO_AGENT)),
+      onApprovalRequest: () => () => undefined,
+      approvalReply: () => Promise.reject(new Error(NO_AGENT))
     }
   }
 }

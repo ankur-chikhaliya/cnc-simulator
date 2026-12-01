@@ -11,7 +11,16 @@ afterEach(cleanup)
 describe('AgentChat wired to a fake platform.agent.send', () => {
   type Send = Platform['agent']['send']
   const fakeAgent = (send: Send): Partial<Platform> => ({
-    agent: { start: vi.fn(), stop: vi.fn(), onStateChanged: () => () => undefined, getSettings: vi.fn(), saveSettings: vi.fn(), send }
+    agent: {
+      start: vi.fn(),
+      stop: vi.fn(),
+      onStateChanged: () => () => undefined,
+      getSettings: vi.fn(),
+      saveSettings: vi.fn(),
+      send,
+      onApprovalRequest: () => () => undefined,
+      approvalReply: vi.fn()
+    }
   })
 
   it('appends the user message, then the assistant reply once the send resolves', async () => {

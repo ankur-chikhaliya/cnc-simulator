@@ -33,6 +33,8 @@ const api: CncApi = {
   getAgentSettings: () => ipcRenderer.invoke(CHANNELS.getAgentSettings),
   saveAgentSettings: (settings) => ipcRenderer.invoke(CHANNELS.saveAgentSettings, settings),
   sendAgentMessage: (request) => ipcRenderer.invoke(CHANNELS.sendAgentMessage, request),
+  onAgentApprovalRequest: (listener) => subscribe(CHANNELS.agentApprovalRequest, listener),
+  agentApprovalReply: (id, approved) => ipcRenderer.invoke(CHANNELS.agentApprovalReply, id, approved),
   platform: process.platform
 }
 
