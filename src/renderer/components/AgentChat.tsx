@@ -11,6 +11,27 @@ export interface AgentChatImage {
   mimeType: string
 }
 
+/**
+ * Minimal line-level diff: same-index comparison (no diff library) that returns only the lines
+ * that differ, each old line prefixed `-` and each new line prefixed `+`, plus how many line
+ * positions changed (for the collapsed-by-default summary on a large diff).
+ */
+function diffLines(oldText: string, newText: string): { text: string; changed: number } {
+  const oldLines = oldText.split('\n')
+  const newLines = newText.split('\n')
+  const out: string[] = []
+  let changed = 0
+  for (let i = 0; i < Math.max(oldLines.length, newLines.length); i++) {
+    const o = oldLines[i]
+    const n = newLines[i]
+    if (o === n) continue
+    changed++
+    if (o !== undefined) out.push(`- ${o}`)
+    if (n !== undefined) out.push(`+ ${n}`)
+  }
+  return { text: out.join('\n'), changed }
+}
+
 export interface AgentChatProps {
   messages: AgentChatMessage[]
   busy: boolean
@@ -82,23 +103,37 @@ export function AgentChat({
       </div>
       {error && <p className="msg alarm">{error}</p>}
       {image && <p className="muted">Image attached.</p>}
-      {pendingApproval && (
-        <div className="block agent-approval">
-          <p>
-            Agent wants to apply an edit: {pendingApproval.oldText.split('\n').length} lines -&gt;{' '}
-            {pendingApproval.newText.split('\n').length} lines.
-          </p>
-          <button className="btn primary" onClick={onApprove}>
-            Approve
-          </button>
-          <button className="btn" onClick={onReject}>
-            Reject
-          </button>
-          <button className="btn" title="Always approve for this session" onClick={onAlwaysApprove}>
-            Always
-          </button>
-        </div>
-      )}
+      {pendingApproval &&
+        (() => {
+          const diff = diffLines(pendingApproval.oldText, pendingApproval.newText)
+          const summary = `${diff.changed} line${diff.changed === 1 ? '' : 's'} changed`
+          const diffBlock = <pre className="agent-approval-diff">{diff.text}</pre>
+          return (
+            <div className="block agent-approval">
+              <p>Agent wants to apply an edit:</p>
+              {diff.changed > 10 ? (
+                <details>
+                  <summary>{summary}</summary>
+                  {diffBlock}
+                </details>
+              ) : (
+                <>
+                  <p>{summary}</p>
+                  {diffBlock}
+                </>
+              )}
+              <button className="btn primary" onClick={onApprove}>
+                Approve
+              </button>
+              <button className="btn" onClick={onReject}>
+                Reject
+              </button>
+              <button className="btn" title="Always approve for this session" onClick={onAlwaysApprove}>
+                Always
+              </button>
+            </div>
+          )
+        })()}
       <div className="agent-input">
         <input
           type="file"

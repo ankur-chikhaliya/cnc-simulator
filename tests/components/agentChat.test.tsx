@@ -87,13 +87,22 @@ describe('AgentChat', () => {
 describe('AgentChat pending approval', () => {
   const baseProps = { messages: [], busy: false, error: null, visionCapable: true, onSend: () => undefined, onApprove: vi.fn(), onReject: vi.fn(), onAlwaysApprove: vi.fn() }
 
-  it('shows a diff summary and three actions when a request is pending, and disables the normal input', () => {
+  it('shows the actual changed lines (not just line counts) and three actions, and disables the normal input', () => {
     renderApp(<AgentChat {...baseProps} pendingApproval={{ oldText: 'G0 X0\nG1 X10', newText: 'G0 X0\nG1 X20' }} />)
-    expect(screen.getByText(/2 lines/i)).toBeTruthy() // the old/new line-count summary
+    expect(screen.getByText(/1 line changed/i)).toBeTruthy()
+    expect(screen.getByText(/- G1 X10/)).toBeTruthy()
+    expect(screen.getByText(/\+ G1 X20/)).toBeTruthy()
     expect(screen.getByRole('button', { name: /approve/i })).toBeTruthy()
     expect(screen.getByRole('button', { name: /reject/i })).toBeTruthy()
     expect(screen.getByRole('button', { name: /always/i })).toBeTruthy()
     expect(screen.getByRole('textbox')).toHaveProperty('disabled', true)
+  })
+
+  it('collapses a large diff behind a details/summary when more than 10 lines changed', () => {
+    const oldText = Array.from({ length: 12 }, (_, i) => `old${i}`).join('\n')
+    const newText = Array.from({ length: 12 }, (_, i) => `new${i}`).join('\n')
+    renderApp(<AgentChat {...baseProps} pendingApproval={{ oldText, newText }} />)
+    expect(screen.getByText(/12 lines changed/i)).toBeTruthy()
   })
 
   it('calls the matching callback for each action', () => {
