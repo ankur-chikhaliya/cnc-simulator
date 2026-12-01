@@ -1,10 +1,8 @@
 // Main-process side of the apply_edit approval gate: asks the renderer to show a diff and
 // approve or reject it, correlated back by a per-request id. Mirrors src/main/mcp/bridge.ts's
 // createAgentBridge, but has NO timeout: a human may take arbitrarily long to review a diff.
-// ponytail: channel name is a local literal; Task 4 wires it into preload/ipcMain.
 import { randomUUID } from 'node:crypto'
-
-export const APPROVAL_REQUEST_CHANNEL = 'agent:approvalRequest'
+import { CHANNELS } from '../../preload/api'
 
 export interface ApprovalGate {
   request: (oldText: string, newText: string) => Promise<boolean>
@@ -40,7 +38,7 @@ export function createApprovalGate(
       const id = randomUUID()
       return new Promise<boolean>((resolve) => {
         pending.set(id, resolve)
-        win.webContents.send(APPROVAL_REQUEST_CHANNEL, { id, oldText, newText })
+        win.webContents.send(CHANNELS.agentApprovalRequest, { id, oldText, newText })
       })
     }
   }

@@ -13,6 +13,7 @@ import { createTrustedPaths } from './trustedPaths'
 import { checkForUpdates, setupUpdates } from './updater'
 import { createAgentBridge } from './mcp/bridge'
 import { start as startAgentServer, stop as stopAgentServer } from './mcp/server'
+import { createApprovalGate } from './agent/approval'
 import { defaultAgentSettings, encryptApiKey, type AgentSettings } from './agent/settings'
 import { createAgentChat, toChatReply } from './agent/index'
 import { isVisionModel } from './agent/localClient'
@@ -41,6 +42,17 @@ const agentBridge = createAgentBridge(
     ipcMain.handle(CHANNELS.agentReply, (_e, id: unknown, result: unknown, error: unknown) => {
       if (typeof id !== 'string') return
       handler(id, result, typeof error === 'string' ? error : undefined)
+    })
+)
+
+// The approval gate asks the renderer to show a diff before apply_edit applies it, correlated by
+// id over CHANNELS.agentApprovalRequest/agentApprovalReply (see src/main/agent/approval.ts). Same
+// focused-window fallback as agentBridge above, for the same reason.
+const approvalGate = createApprovalGate(
+  () => BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null,
+  (handler) =>
+    ipcMain.handle(CHANNELS.agentApprovalReply, (_e, id: unknown, approved: unknown) => {
+      if (typeof id === 'string' && typeof approved === 'boolean') handler(id, approved)
     })
 )
 
@@ -79,7 +91,7 @@ const toAgentSettingsView = (settings: AgentSettings): AgentSettingsView => ({
 })
 
 // The built-in chat panel: the same tools as the MCP server, over the same (only) agent bridge.
-const agentChat = createAgentChat({ call: agentBridge.call, loadSettings: loadAgentSettings, safeStorage })
+const agentChat = createAgentChat({ call: agentBridge.call, loadSettings: loadAgentSettings, safeStorage, requestApproval: approvalGate.request })
 
 /** Starts or stops the MCP server and tells every window about the new state. */
 async function setAgentConnected(win: BrowserWindow | undefined, connected: boolean): Promise<void> {
