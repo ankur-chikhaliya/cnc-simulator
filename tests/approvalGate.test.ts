@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createApprovalGate } from '../src/main/agent/approval'
+import { CHANNELS } from '../src/preload/api'
 
 describe('createApprovalGate', () => {
   it('sends a request and resolves true/false when the matching reply arrives', async () => {
@@ -9,7 +10,10 @@ describe('createApprovalGate', () => {
     const gate = createApprovalGate(() => win, (handler) => { reply = handler })
     const pending = gate.request('old text', 'new text')
     expect(sent).toHaveLength(1)
-    const { payload: { id } } = sent[0] as { payload: { id: string } }
+    const { channel, payload: { id } } = sent[0] as { channel: string; payload: { id: string } }
+    // The one real bug this plan already had was a channel-name mismatch between two tasks; assert
+    // the actual channel string, not just the payload shape, so a regression like that fails here.
+    expect(channel).toBe(CHANNELS.agentApprovalRequest)
     reply(id, true)
     expect(await pending).toBe(true)
   })
