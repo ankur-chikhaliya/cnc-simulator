@@ -80,4 +80,32 @@ describe('AgentChatDock approval gate', () => {
     expect(approvalReply).toHaveBeenCalledWith('2', true)
     expect(screen.queryByRole('button', { name: /always/i })).toBeNull()
   })
+
+  it('resolves an abandoned approval request as rejected when the dock unmounts', () => {
+    let requestListener: RequestListener = () => undefined
+    const approvalReply = vi.fn().mockResolvedValue(undefined)
+    const fakePlatform: Partial<Platform> = {
+      agent: {
+        start: vi.fn(),
+        stop: vi.fn(),
+        onStateChanged: () => () => undefined,
+        getSettings: vi.fn(),
+        saveSettings: vi.fn(),
+        send: vi.fn().mockResolvedValue({ reply: 'ok', toolCalls: [] }),
+        onApprovalRequest: (l: RequestListener) => {
+          requestListener = l
+          return () => undefined
+        },
+        approvalReply
+      }
+    }
+    const { unmount } = renderApp(<AgentChatDock visionCapable onClose={() => undefined} />, fakePlatform)
+
+    act(() => requestListener({ id: '1', oldText: 'a', newText: 'b' }))
+    expect(screen.getByRole('button', { name: /always/i })).toBeTruthy()
+    expect(approvalReply).not.toHaveBeenCalled()
+
+    unmount()
+    expect(approvalReply).toHaveBeenCalledWith('1', false)
+  })
 })
