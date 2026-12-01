@@ -15,6 +15,7 @@ export interface AgentChatDeps {
   call: AgentBridge['call']
   loadSettings: () => Promise<AgentSettings>
   safeStorage: SafeStorageLike
+  requestApproval: (oldText: string, newText: string) => Promise<boolean>
   fetchImpl?: typeof fetch
 }
 
@@ -29,7 +30,7 @@ const TOOL_HANDLERS: Record<AgentMethod, (deps: ToolDeps, input: unknown) => Pro
   rerun_simulation: (deps) => rerunSimulation(deps)
 }
 
-export function createAgentChat({ call, loadSettings, safeStorage, fetchImpl = fetch }: AgentChatDeps) {
+export function createAgentChat({ call, loadSettings, safeStorage, requestApproval, fetchImpl = fetch }: AgentChatDeps) {
   const toolDeps: ToolDeps = { call }
 
   // A bad tool call (unknown name, invalid input, no open document) goes back to the model as the
@@ -38,6 +39,15 @@ export function createAgentChat({ call, loadSettings, safeStorage, fetchImpl = f
     const handler = Object.hasOwn(TOOL_HANDLERS, name) ? TOOL_HANDLERS[name as AgentMethod] : undefined
     if (!handler) return { error: `unknown tool: ${name}` }
     try {
+      // apply_edit is gated on human approval before it ever reaches the handler (and therefore
+      // before tools.applyEdit's own zod validation): the diff shown to the user is built from the
+      // current program text, not from whatever the model claims it is.
+      if (name === 'apply_edit') {
+        const { text: newText } = input as { text: string }
+        const current = await getProgram(toolDeps)
+        const approved = await requestApproval(current.text, newText)
+        if (!approved) return { error: 'The user rejected this edit. Propose a different approach.' }
+      }
       return (await handler(toolDeps, input)) ?? null
     } catch (error) {
       return { error: error instanceof Error ? error.message : String(error) }

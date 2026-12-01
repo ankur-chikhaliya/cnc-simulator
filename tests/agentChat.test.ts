@@ -14,8 +14,8 @@ const ok = (json: unknown) => ({ ok: true, json: () => Promise.resolve(json) }) 
 const urls = (fetchImpl: ReturnType<typeof vi.fn>) => fetchImpl.mock.calls.map((c) => String(c[0]))
 const bodyOf = (fetchImpl: ReturnType<typeof vi.fn>, i = 0) => JSON.parse((fetchImpl.mock.calls[i]?.[1] as { body: string }).body) as Record<string, unknown>
 
-function chat(settings: AgentSettings, fetchImpl: ReturnType<typeof vi.fn>, call = vi.fn()) {
-  return createAgentChat({ call, loadSettings: () => Promise.resolve(settings), safeStorage: storage, fetchImpl: fetchImpl as unknown as typeof fetch })
+function chat(settings: AgentSettings, fetchImpl: ReturnType<typeof vi.fn>, call = vi.fn(), requestApproval = vi.fn().mockResolvedValue(true)) {
+  return createAgentChat({ call, loadSettings: () => Promise.resolve(settings), safeStorage: storage, requestApproval, fetchImpl: fetchImpl as unknown as typeof fetch })
 }
 
 describe('createAgentChat', () => {
@@ -66,14 +66,57 @@ describe('createAgentChat', () => {
 })
 
 describe('createAgentChat apply_edit', () => {
+  // The approval gate asks for the current program text (and so touches the bridge) before
+  // tools.applyEdit's own zod validation ever runs; the gate approves here so that validation,
+  // not the gate, produces the error, confirming apply_edit itself is still never called.
   it('feeds a malformed apply_edit back to the model without reaching the bridge', async () => {
-    const call = vi.fn()
+    const call = vi.fn().mockResolvedValueOnce({ text: 'OLD', machineId: 'm', controlId: 'c' })
+    const requestApproval = vi.fn().mockResolvedValue(true)
     const fetchImpl = vi
       .fn()
       .mockResolvedValueOnce(ok({ content: [{ type: 'tool_use', id: 't1', name: 'apply_edit', input: { text: 5 } }], stop_reason: 'tool_use' }))
       .mockResolvedValueOnce(ok({ content: [{ type: 'text', text: 'sorry' }], stop_reason: 'end_turn' }))
-    const r = await chat(cloud, fetchImpl, call).handleSendMessage('fix it')
-    expect(call).not.toHaveBeenCalled()
+    const r = await chat(cloud, fetchImpl, call, requestApproval).handleSendMessage('fix it')
+    expect(call).not.toHaveBeenCalledWith('apply_edit', expect.anything())
     expect(JSON.stringify(r.toolCalls[0]?.result)).toMatch(/"error"/)
+  })
+})
+
+describe('apply_edit approval gate', () => {
+  const baseDeps = () => ({
+    call: vi.fn(),
+    loadSettings: vi.fn().mockResolvedValue({ provider: 'local', cloud: { apiKeyEncrypted: null }, local: { baseUrl: 'http://x', model: 'llama3' } }),
+    safeStorage: storage
+  })
+
+  it('asks for approval before applying, and applies when approved', async () => {
+    const requestApproval = vi.fn().mockResolvedValue(true)
+    const call = vi
+      .fn()
+      .mockResolvedValueOnce({ text: 'OLD', machineId: 'm', controlId: 'c' }) // get_program (old text for the diff)
+      .mockResolvedValueOnce(undefined) // apply_edit
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(ok({ message: { role: 'assistant', content: '', tool_calls: [{ function: { name: 'apply_edit', arguments: { text: 'NEW' } } }] } }))
+      .mockResolvedValueOnce(ok({ message: { role: 'assistant', content: 'done' } }))
+    const chat = createAgentChat({ ...baseDeps(), call, requestApproval, fetchImpl: fetchImpl as unknown as typeof fetch })
+    const r = await chat.handleSendMessage('fix it')
+    expect(requestApproval).toHaveBeenCalledWith('OLD', 'NEW')
+    expect(call).toHaveBeenCalledWith('apply_edit', { text: 'NEW' })
+    expect(r.reply).toBe('done')
+  })
+
+  it('never calls apply_edit when rejected, and tells the model clearly', async () => {
+    const requestApproval = vi.fn().mockResolvedValue(false)
+    const call = vi.fn().mockResolvedValueOnce({ text: 'OLD', machineId: 'm', controlId: 'c' })
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(ok({ message: { role: 'assistant', content: '', tool_calls: [{ function: { name: 'apply_edit', arguments: { text: 'NEW' } } }] } }))
+      .mockResolvedValueOnce(ok({ message: { role: 'assistant', content: 'sorry' } }))
+    const chat = createAgentChat({ ...baseDeps(), call, requestApproval, fetchImpl: fetchImpl as unknown as typeof fetch })
+    await chat.handleSendMessage('fix it')
+    expect(call).not.toHaveBeenCalledWith('apply_edit', expect.anything())
+    const secondRequestBody = JSON.parse((fetchImpl.mock.calls[1]?.[1] as { body: string }).body)
+    expect(JSON.stringify(secondRequestBody)).toMatch(/rejected/i)
   })
 })
