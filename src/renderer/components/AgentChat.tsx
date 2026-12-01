@@ -17,13 +17,27 @@ export interface AgentChatProps {
   error: string | null
   visionCapable: boolean
   onSend: (text: string, image?: AgentChatImage) => void
+  pendingApproval?: { oldText: string; newText: string }
+  onApprove?: () => void
+  onReject?: () => void
+  onAlwaysApprove?: () => void
 }
 
 /**
  * Chat panel for the AI debug agent: message list, text input and an optional image attachment.
  * Presentational only — no platform/IPC calls here, just props in and `onSend` out.
  */
-export function AgentChat({ messages, busy, error, visionCapable, onSend }: AgentChatProps) {
+export function AgentChat({
+  messages,
+  busy,
+  error,
+  visionCapable,
+  onSend,
+  pendingApproval,
+  onApprove,
+  onReject,
+  onAlwaysApprove,
+}: AgentChatProps) {
   const [text, setText] = useState('')
   const [image, setImage] = useState<AgentChatImage | undefined>(undefined)
   const fileInput = useRef<HTMLInputElement>(null)
@@ -68,6 +82,23 @@ export function AgentChat({ messages, busy, error, visionCapable, onSend }: Agen
       </div>
       {error && <p className="msg alarm">{error}</p>}
       {image && <p className="muted">Image attached.</p>}
+      {pendingApproval && (
+        <div className="block agent-approval">
+          <p>
+            Agent wants to apply an edit: {pendingApproval.oldText.split('\n').length} lines -&gt;{' '}
+            {pendingApproval.newText.split('\n').length} lines.
+          </p>
+          <button className="btn primary" onClick={onApprove}>
+            Approve
+          </button>
+          <button className="btn" onClick={onReject}>
+            Reject
+          </button>
+          <button className="btn" onClick={onAlwaysApprove}>
+            Always
+          </button>
+        </div>
+      )}
       <div className="agent-input">
         <input
           type="file"
@@ -78,7 +109,7 @@ export function AgentChat({ messages, busy, error, visionCapable, onSend }: Agen
         />
         <button
           className="btn"
-          disabled={!visionCapable}
+          disabled={!visionCapable || !!pendingApproval}
           title={visionCapable ? 'Attach an image' : 'Attach image (needs a vision-capable model)'}
           onClick={() => fileInput.current?.click()}
         >
@@ -87,13 +118,13 @@ export function AgentChat({ messages, busy, error, visionCapable, onSend }: Agen
         <input
           type="text"
           value={text}
-          disabled={busy}
+          disabled={busy || !!pendingApproval}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter') send()
           }}
         />
-        <button className="btn primary" disabled={busy || !text.trim()} onClick={send}>
+        <button className="btn primary" disabled={busy || !!pendingApproval || !text.trim()} onClick={send}>
           Send
         </button>
       </div>

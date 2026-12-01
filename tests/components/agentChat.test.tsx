@@ -37,3 +37,28 @@ describe('AgentChat', () => {
     expect(onSend).toHaveBeenCalledWith('hi', undefined)
   })
 })
+
+describe('AgentChat pending approval', () => {
+  const baseProps = { messages: [], busy: false, error: null, visionCapable: true, onSend: () => undefined, onApprove: vi.fn(), onReject: vi.fn(), onAlwaysApprove: vi.fn() }
+
+  it('shows a diff summary and three actions when a request is pending, and disables the normal input', () => {
+    renderApp(<AgentChat {...baseProps} pendingApproval={{ oldText: 'G0 X0\nG1 X10', newText: 'G0 X0\nG1 X20' }} />)
+    expect(screen.getByText(/2 lines/i)).toBeTruthy() // the old/new line-count summary
+    expect(screen.getByRole('button', { name: /approve/i })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /reject/i })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /always/i })).toBeTruthy()
+    expect(screen.getByRole('textbox')).toHaveProperty('disabled', true)
+  })
+
+  it('calls the matching callback for each action', () => {
+    const onApprove = vi.fn()
+    renderApp(<AgentChat {...baseProps} onApprove={onApprove} pendingApproval={{ oldText: 'a', newText: 'b' }} />)
+    fireEvent.click(screen.getByRole('button', { name: /approve/i }))
+    expect(onApprove).toHaveBeenCalledOnce()
+  })
+
+  it('renders no pending-approval UI when pendingApproval is undefined', () => {
+    renderApp(<AgentChat {...baseProps} />)
+    expect(screen.queryByRole('button', { name: /approve/i })).toBeNull()
+  })
+})
