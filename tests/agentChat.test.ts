@@ -83,12 +83,6 @@ describe('createAgentChat apply_edit', () => {
 })
 
 describe('apply_edit approval gate', () => {
-  const baseDeps = () => ({
-    call: vi.fn(),
-    loadSettings: vi.fn().mockResolvedValue({ provider: 'local', cloud: { apiKeyEncrypted: null }, local: { baseUrl: 'http://x', model: 'llama3' } }),
-    safeStorage: storage
-  })
-
   it('asks for approval before applying, and applies when approved', async () => {
     const requestApproval = vi.fn().mockResolvedValue(true)
     const call = vi
@@ -99,8 +93,7 @@ describe('apply_edit approval gate', () => {
       .fn()
       .mockResolvedValueOnce(ok({ message: { role: 'assistant', content: '', tool_calls: [{ function: { name: 'apply_edit', arguments: { text: 'NEW' } } }] } }))
       .mockResolvedValueOnce(ok({ message: { role: 'assistant', content: 'done' } }))
-    const chat = createAgentChat({ ...baseDeps(), call, requestApproval, fetchImpl: fetchImpl as unknown as typeof fetch })
-    const r = await chat.handleSendMessage('fix it')
+    const r = await chat(local('llama3'), fetchImpl, call, requestApproval).handleSendMessage('fix it')
     expect(requestApproval).toHaveBeenCalledWith('OLD', 'NEW')
     expect(call).toHaveBeenCalledWith('apply_edit', { text: 'NEW' })
     expect(r.reply).toBe('done')
@@ -113,10 +106,8 @@ describe('apply_edit approval gate', () => {
       .fn()
       .mockResolvedValueOnce(ok({ message: { role: 'assistant', content: '', tool_calls: [{ function: { name: 'apply_edit', arguments: { text: 'NEW' } } }] } }))
       .mockResolvedValueOnce(ok({ message: { role: 'assistant', content: 'sorry' } }))
-    const chat = createAgentChat({ ...baseDeps(), call, requestApproval, fetchImpl: fetchImpl as unknown as typeof fetch })
-    await chat.handleSendMessage('fix it')
+    await chat(local('llama3'), fetchImpl, call, requestApproval).handleSendMessage('fix it')
     expect(call).not.toHaveBeenCalledWith('apply_edit', expect.anything())
-    const secondRequestBody = JSON.parse((fetchImpl.mock.calls[1]?.[1] as { body: string }).body)
-    expect(JSON.stringify(secondRequestBody)).toMatch(/rejected/i)
+    expect(JSON.stringify(bodyOf(fetchImpl, 1))).toMatch(/rejected/i)
   })
 })
